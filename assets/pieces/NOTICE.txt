@@ -1,0 +1,8 @@
+These chess piece SVGs are the Cburnett set by Colin M. L. Burnett.
+
+Source: https://github.com/lichess-org/lila/tree/master/public/piece/cburnett
+License: GNU General Public License, version 2 or later (GPL-2.0+)
+License text: https://www.gnu.org/licenses/old-licenses/gpl-2.0.txt
+
+The pieces are provided separately under their stated license. The surrounding
+Italian Game Academy application is not a Lichess product.

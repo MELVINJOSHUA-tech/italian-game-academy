@@ -6,7 +6,7 @@ import { Chess } from "./vendor/chess.js";
   const families=[...new Set(variations.map(v=>v.family))];
   const progressKey="iga-progress";
   let progress=load(progressKey,{favorites:[],recent:[],lessons:{},last:null});
-  let board=null, chess=null, moveIndex=0, timer=null, isAuto=false, practiceMode="demo";
+  let board=null, chess=null, moveIndex=0, timer=null, isAuto=false, practiceMode="demo", selectedSquare=null, ignoreBoardClickUntil=0;
   const themes={
     classic:{name:"Classic Green",a:"#ede6d2",b:"#6f8f72"},
     walnut:{name:"Walnut Brown",a:"#efdcb6",b:"#7b5438"},
@@ -74,7 +74,7 @@ import { Chess } from "./vendor/chess.js";
 
   function renderStudy(id){
     const v=findVariation(id||progress.last||"giuoco-piano-main");progress.last=v.id;progress.recent=[v.id,...(progress.recent||[]).filter(x=>x!==v.id)].slice(0,8);save(progressKey,progress);
-    $app.innerHTML=`<div class="learning-layout"><section class="board-panel"><div id="board" class="board-wrap"></div><div class="board-controls"><button id="first" title="First">|‹</button><button id="prev" title="Previous">‹</button><button id="auto" title="Demonstrate">▶</button><button id="next" title="Next">›</button><button id="last" title="Last">›|</button></div></section><section class="lesson-panel"><div class="lesson-tabs"><button class="active" data-tab="lesson">Lesson</button><button data-tab="practice">Practice</button><button data-tab="details">Notes</button></div><div id="lesson-content"></div></section></div>`;
+    $app.innerHTML=`<div class="learning-layout"><section class="board-panel">${boardHeader(v.name,"STUDY BOARD")}<div id="board" class="board-wrap"></div><div class="board-controls"><button id="first" title="First move" aria-label="First move">|‹</button><button id="prev" title="Previous move" aria-label="Previous move">‹</button><button id="auto" title="Demonstrate" aria-label="Play demonstration">▶</button><button id="next" title="Next move" aria-label="Next move">›</button><button id="last" title="Last move" aria-label="Last move">›|</button></div><div class="board-caption"><span id="board-position">Starting position</span><span id="board-turn">White to move</span></div></section><section class="lesson-panel"><div class="lesson-tabs"><button class="active" data-tab="lesson">Lesson</button><button data-tab="practice">Practice</button><button data-tab="details">Notes</button></div><div id="lesson-content"></div></section></div>`;
     initBoard(v);renderLesson(v,"lesson");
   }
   function renderLesson(v,tab){
@@ -85,6 +85,26 @@ import { Chess } from "./vendor/chess.js";
   }
   function annotation(v,index){if(index===0)return "The opening sequence establishes the shared Italian Game foundations: central pawns, minor development and pressure on f7.";const comments=["Both sides develop with tempo.","The position is becoming concrete.","This move defines the central structure.","Compare the development of the kingside.","Look for the key tactical and strategic objective before advancing.","The line is now entering a practical middlegame structure.","Recheck piece safety and king position.","The resulting position rewards coordinated minor-piece play."];return comments[index%comments.length];}
   function notation(v){let html="";for(let i=0;i<v.moves.length;i++){if(i%2===0)html+=`<strong>${i/2+1}.</strong>`;html+=`<button class="move-token" data-index="${i+1}">${escapeHtml(v.moves[i])}</button>`}return html;}
+  function boardHeader(title,label){return `<div class="board-topline"><div><span class="board-kicker">${label}</span><strong>${escapeHtml(title)}</strong></div><span class="board-live"><i></i> Study position</span></div>`;}
+  function updateBoardChrome(){
+    const turn=document.getElementById("board-turn"),position=document.getElementById("board-position");
+    if(turn&&chess)turn.textContent=`${chess.turn()==="w"?"White":"Black"} to move`;
+    if(position&&chess){
+      const history=chess.history(),ply=history.length,last=history[ply-1];
+      position.textContent=ply?`After ${Math.ceil(ply/2)}${ply%2?".":"..."} ${last}`:"Starting position";
+    }
+  }
+  function highlightPreviousMove(){
+    const squares=document.querySelectorAll("#board [data-square]");
+    squares.forEach(square=>square.classList.remove("last-move"));
+    if(!settings.prev||!chess)return;
+    const move=chess.history({verbose:true}).slice(-1)[0];
+    if(!move)return;
+    [move.from,move.to].forEach(name=>{
+      const square=[...squares].find(item=>item.dataset.square===name);
+      if(square)square.classList.add("last-move");
+    });
+  }
   function initBoard(v){
     chess=new Chess();
     practiceMode="demo";
@@ -94,102 +114,158 @@ import { Chess } from "./vendor/chess.js";
       orientation:settings.flip?"black":"white",
       pieceTheme:p=>"assets/pieces/"+p+".svg",
       showNotation:settings.coords,
-      onDragStart:(source,piece)=>practiceMode==="demo" ? true : piece.charAt(0)===practiceMode,
+      onDragStart:(source,piece)=>{
+        const allowed=practiceMode==="demo"||piece.charAt(0)===practiceMode;
+        if(allowed){selectedSquare=source;showLegalMoves(source);}
+        return allowed;
+      },
+      onMouseoverSquare:(square,piece)=>{if(settings.dests&&piece)showLegalMoves(square);},
+      onMouseoutSquare:()=>{if(selectedSquare)showLegalMoves(selectedSquare);else clearLegalMoves();},
       onDrop:(source,target)=>{
-        if(!practiceMode||practiceMode==="demo"){
-          try{const move=chess.move({from:source,to:target,promotion:"q"});if(!move)return "snapback";board.position(chess.fen(),settings.animate);return;}catch(e){return "snapback";}
-        }
-        if((chess.turn()!==practiceMode))return "snapback";
-        const promotion=(chess.get(source)?.type==="p"&&((practiceMode==="w"&&target.endsWith("8"))||(practiceMode==="b"&&target.endsWith("1"))))?"q":undefined;
-        let move;
-        try{move=chess.move({from:source,to:target,promotion});}catch(e){move=null;}
-        if(!move)return "snapback";
-        if(move.san!==v.moves[moveIndex]){
-          chess.undo();
-          chess._igaMistakes=(chess._igaMistakes||0)+1;
-          chess._igaAttempts=(chess._igaAttempts||0)+1;
-          const feedback=document.getElementById("practice-feedback")||document.getElementById("practice-status");
-          if(feedback)feedback.textContent=`That move does not match the lesson. Attempt ${Math.min(chess._igaAttempts,2)} of 2.`;
-          board.position(chess.fen(),settings.animate);
-          if(chess._igaAttempts>=2){
-            if(feedback)feedback.textContent=`The expected move is ${v.moves[moveIndex]}. It is now available to play or review.`;
-          }
-          return "snapback";
-        }
-        chess._igaAttempts=0;
-        moveIndex++;
-        board.position(chess.fen(),settings.animate);
-        if(moveIndex<v.moves.length){
-          const opponentMove=v.moves[moveIndex];
-          try{
-            const reply=chess.move(opponentMove);
-            if(reply){
-              moveIndex++;
-              board.position(chess.fen(),settings.animate);
-            }
-          }catch(e){board.position(chess.fen(),settings.animate);}
-        }
-        if(moveIndex>=v.moves.length){
-          const feedback=document.getElementById("practice-feedback")||document.getElementById("practice-status");
-          if(feedback)feedback.textContent="Variation completed.";
-          progress.lessons[v.id]={status:"Practising",mistakes:chess._igaMistakes||0,hints:chess._igaHints||0,repetitions:(progress.lessons[v.id]?.repetitions||0)+1};
-          save(progressKey,progress);
-        }else{
-          const feedback=document.getElementById("practice-feedback")||document.getElementById("practice-status");
-          if(feedback)feedback.textContent=`Correct. Next: find ${chess.turn()==="w"?"White":"Black"}'s move.`;
-        }
-        return;
-      }
+        if(source===target){ignoreBoardClickUntil=0;return "snapback";}
+        selectedSquare=null;clearLegalMoves();ignoreBoardClickUntil=Date.now()+250;
+        return playBoardMove(source,target,v)?"drop":"snapback";
+      },
+      onSnapEnd:()=>{if(chess){board.position(chess.fen(),settings.animate);highlightPreviousMove();}},
     };
     board=Chessboard("board",config);resizeBoard();
-    moveIndex=0;board.position(chess.fen());
+    moveIndex=0;board.position(chess.fen());highlightPreviousMove();updateBoardChrome();
+    const boardElement=document.getElementById("board");
+    boardElement.addEventListener("mousedown",event=>{
+      if(Date.now()<ignoreBoardClickUntil)return;
+      const squareElement=event.target.closest("[data-square]");
+      if(!squareElement)return;
+      const square=squareElement.dataset.square;
+      const piece=chess.get(square);
+      if(selectedSquare&&square!==selectedSquare&&piece&&isLegalTarget(selectedSquare,square)){
+        const from=selectedSquare;selectedSquare=null;clearLegalMoves();ignoreBoardClickUntil=Date.now()+250;
+        if(playBoardMove(from,square,v))board.position(chess.fen(),settings.animate);
+        event.stopImmediatePropagation();
+        return;
+      }
+      if(piece&&piece.color===chess.turn()&&(practiceMode==="demo"||piece.color===practiceMode)){
+        selectedSquare=square;
+        showLegalMoves(square);
+      }
+    },true);
+    boardElement.onclick=event=>{
+      if(Date.now()<ignoreBoardClickUntil)return;
+      const squareElement=event.target.closest("[data-square]");
+      if(!squareElement)return;
+      const square=squareElement.dataset.square;
+      if(selectedSquare){
+        if(isLegalTarget(selectedSquare,square)){
+          const from=selectedSquare;selectedSquare=null;clearLegalMoves();
+          if(playBoardMove(from,square,v))board.position(chess.fen(),settings.animate);
+          return;
+        }
+        if(square===selectedSquare){selectedSquare=null;clearLegalMoves();return;}
+      }
+      const piece=chess.get(square);
+      if(piece&&piece.color===chess.turn()&&(practiceMode==="demo"||piece.color===practiceMode)){
+        selectedSquare=square;
+        showLegalMoves(square);
+      }else{
+        selectedSquare=null;clearLegalMoves();
+      }
+    };
     bindBoardEvents(v);
   }
-  function resizeBoard(){if(!board)return;const el=document.getElementById("board");if(el){board.resize();}applyTheme();}
+  function isLegalTarget(from,to){
+    return chess.moves({square:from,verbose:true}).some(move=>move.to===to);
+  }
+  function showLegalMoves(square){
+    clearLegalMoves();
+    const source=[...document.querySelectorAll("#board [data-square]")].find(item=>item.dataset.square===square);
+    if(source)source.classList.add("selected-source");
+    if(!settings.dests||!chess)return;
+    chess.moves({square,verbose:true}).forEach(move=>{
+      const target=[...document.querySelectorAll("#board [data-square]")].find(item=>item.dataset.square===move.to);
+      if(target)target.classList.add(move.captured?"legal-target legal-capture":"legal-target");
+    });
+  }
+  function clearLegalMoves(){
+    document.querySelectorAll("#board .legal-target,#board .selected-source").forEach(square=>square.classList.remove("legal-target","legal-capture","selected-source"));
+  }
+  function playBoardMove(from,to,v){
+    if(practiceMode!=="demo"&&chess.turn()!==practiceMode)return false;
+    let move;
+    try{move=chess.move({from,to,promotion:"q"});}catch(e){move=null;}
+    if(!move)return false;
+    if(practiceMode!=="demo"&&move.san!==v.moves[moveIndex]){
+      chess.undo();
+      chess._igaMistakes=(chess._igaMistakes||0)+1;
+      chess._igaAttempts=(chess._igaAttempts||0)+1;
+      const feedback=document.getElementById("practice-feedback")||document.getElementById("practice-status");
+      if(feedback)feedback.textContent=chess._igaAttempts>=2?`The expected move is ${v.moves[moveIndex]}. Try it now, or review the line.`:`That move does not match the lesson. Try again (${chess._igaAttempts}/2).`;
+      return false;
+    }
+    if(practiceMode!=="demo"){
+      chess._igaAttempts=0;
+      moveIndex++;
+      if(moveIndex<v.moves.length){
+        try{chess.move(v.moves[moveIndex]);moveIndex++;}catch(e){}
+      }
+      const feedback=document.getElementById("practice-feedback")||document.getElementById("practice-status");
+      if(moveIndex>=v.moves.length){
+        if(feedback)feedback.textContent="Variation completed. Repeat it to build mastery.";
+        const previous=progress.lessons[v.id]||{};
+        progress.lessons[v.id]={status:"Practising",mistakes:chess._igaMistakes||0,hints:chess._igaHints||0,repetitions:(previous.repetitions||0)+1};
+        save(progressKey,progress);
+      }else if(feedback)feedback.textContent=`Correct. Next: find ${chess.turn()==="w"?"White":"Black"}'s move.`;
+    }
+    highlightPreviousMove();updateBoardChrome();
+    return true;
+  }
+  function resizeBoard(){if(!board)return;const el=document.getElementById("board");if(el){const frame=el.closest(".board-wrap");if(frame)frame.style.setProperty("--board-size",`${settings.size||560}px`);board.resize();}applyTheme();}
   function applyTheme(){const t=themes[settings.theme]||themes.classic;document.documentElement.style.setProperty("--light-square",t.a);document.documentElement.style.setProperty("--dark-square",t.b);document.querySelectorAll(".white-1e1d7").forEach(x=>x.style.backgroundColor=t.a);document.querySelectorAll(".black-3c85d").forEach(x=>x.style.backgroundColor=t.b);}
   function bindBoardEvents(v){
-    document.getElementById("first").onclick=()=>setMove(v,0);
-    document.getElementById("prev").onclick=()=>setMove(v,Math.max(0,moveIndex-1));
-    document.getElementById("next").onclick=()=>setMove(v,Math.min(v.moves.length,moveIndex+1));
-    document.getElementById("last").onclick=()=>setMove(v,v.moves.length);
-    document.getElementById("auto").onclick=()=>toggleDemo(v);
-    $app.onchange=e=>{};document.querySelectorAll(".move-token").forEach(b=>b.onclick=()=>setMove(v,+b.dataset.index));
+    const bind=(id,handler)=>{const control=document.getElementById(id);if(control)control.onclick=handler;};
+    bind("first",()=>setMove(v,0));bind("expl-first",()=>setMove(v,0));
+    bind("prev",()=>setMove(v,Math.max(0,moveIndex-1)));bind("expl-prev",()=>setMove(v,Math.max(0,moveIndex-1)));
+    bind("next",()=>setMove(v,Math.min(v.moves.length,moveIndex+1)));bind("expl-next",()=>setMove(v,Math.min(v.moves.length,moveIndex+1)));
+    bind("last",()=>setMove(v,v.moves.length));bind("expl-last",()=>setMove(v,v.moves.length));
+    bind("auto",()=>toggleDemo(v));
+    document.querySelectorAll(".move-token[data-index]").forEach(b=>b.onclick=()=>setMove(v,+b.dataset.index));
   }
   function setMove(v,index){
     stopDemo();chess=new Chess();moveIndex=0;
     for(let i=0;i<index;i++){try{chess.move(v.moves[i]);}catch(e){break;}}
-    moveIndex=index;board.position(chess.fen(),settings.animate);document.querySelectorAll(".move-token").forEach((b,i)=>b.classList.toggle("active",i+1===index));const c=document.getElementById("move-commentary");if(c)c.textContent=annotation(v,index);
+    moveIndex=index;board.position(chess.fen(),settings.animate);highlightPreviousMove();updateBoardChrome();document.querySelectorAll(".move-token").forEach((b,i)=>b.classList.toggle("active",i+1===index));const c=document.getElementById("move-commentary");if(c)c.textContent=annotation(v,index);
   }
   function toggleDemo(v){if(isAuto){stopDemo();return;}isAuto=true;document.getElementById("auto").textContent="Ⅱ";setMove(v,0);timer=setInterval(()=>{if(moveIndex>=v.moves.length){stopDemo();return;}setMove(v,moveIndex+1)},1500/settings.animate?1500:1000);}
   function stopDemo(){clearInterval(timer);isAuto=false;const b=document.getElementById("auto");if(b)b.textContent="▶";}
 
   function startPractice(v,side){
-    stopDemo();chess=new Chess();moveIndex=0;board.orientation(side==="b"?"black":"white");board.position(chess.fen(),settings.animate);practiceMode=side;board.removeHighlights();
+    stopDemo();chess=new Chess();moveIndex=0;practiceMode=side;selectedSquare=null;clearLegalMoves();
+    board.orientation(side==="b"?"black":"white");
+    if(side==="b"&&v.moves.length){chess.move(v.moves[moveIndex]);moveIndex++;}
+    board.position(chess.fen(),settings.animate);
     chess._igaMistakes=0;chess._igaHints=0;
-    document.getElementById("practice-feedback").textContent=side==="w"?"Your turn: find the first White move.":"Black is to move after White's moves.";
-    if(side==="b"||side==="w"){board.enableDragAndDrop();board.position(chess.fen());}
-    board.position("start");
+    document.getElementById("practice-feedback").textContent=side==="w"?"Your turn: find the first White move.":"Your turn: find Black's reply.";
+    highlightPreviousMove();updateBoardChrome();
   }
   function hintMove(v){if(!practiceMode)return;const expected=v.moves[moveIndex];toast(expected?`Hint: look for ${expected}`:"The line is complete.");}
 
   function renderPractice(id){
     const v=findVariation(id||progress.last||"giuoco-piano-main");
-    $app.innerHTML=`${pageHead("Practice","Reproduce an Italian Game line","Choose a variation and practise as White or Black.")}<div class="toolbar"><select id="practice-variation">${variations.map(x=>`<option value="${x.id}" ${x.id===v.id?"selected":""}>${escapeHtml(x.name)}</option>`).join("")}</select></div><div class="learning-layout"><section class="board-panel"><div id="board" class="board-wrap"></div><div class="board-controls"><button id="practice-reset" title="Reset">↺</button><button id="practice-hint" title="Hint">!</button></div></section><section class="lesson-panel"><h2>${escapeHtml(v.name)}</h2><label>Play as <select id="practice-side"><option value="w">White</option><option value="b">Black</option></select></label><p id="practice-status">Reproduce the mainline one move at a time.</p><div class="hero-actions"><button class="btn primary" id="practice-start">Start practice</button></div></section></div>`;
+    $app.innerHTML=`${pageHead("Practice","Reproduce an Italian Game line","Choose a variation and practise as White or Black.")}<div class="toolbar"><select id="practice-variation">${variations.map(x=>`<option value="${x.id}" ${x.id===v.id?"selected":""}>${escapeHtml(x.name)}</option>`).join("")}</select></div><div class="learning-layout"><section class="board-panel">${boardHeader(v.name,"PRACTICE BOARD")}<div id="board" class="board-wrap"></div><div class="board-controls"><button id="practice-reset" title="Reset" aria-label="Reset">↺</button><button id="practice-hint" title="Hint" aria-label="Hint">!</button></div><div class="board-caption"><span>Practice position</span><span id="board-turn">White to move</span></div></section><section class="lesson-panel"><h2>${escapeHtml(v.name)}</h2><label>Play as <select id="practice-side"><option value="w">White</option><option value="b">Black</option></select></label><p id="practice-status">Reproduce the mainline one move at a time.</p><div class="hero-actions"><button class="btn primary" id="practice-start">Start practice</button></div></section></div>`;
     initBoard(v);document.getElementById("practice-variation").onchange=e=>route("practice",e.target.value);document.getElementById("practice-reset").onclick=()=>board.position("start");document.getElementById("practice-hint").onclick=()=>toast(`Hint: ${v.moves[moveIndex]||"line complete"}`);
     document.getElementById("practice-start").onclick=()=>startSimplePractice(v,document.getElementById("practice-side").value);
   }
   function startSimplePractice(v,side){
-    chess=new Chess();moveIndex=0;practiceMode=side;board.orientation(side==="b"?"black":"white");board.position("start");
-    let mistakes=0,hints=0;
+    chess=new Chess();moveIndex=0;practiceMode=side;selectedSquare=null;clearLegalMoves();board.orientation(side==="b"?"black":"white");
     if(side==="b"){chess.move(v.moves[0]);moveIndex=1;board.position(chess.fen(),settings.animate);}
+    else board.position(chess.fen(),settings.animate);
     const status=document.getElementById("practice-status");
     status.textContent=side==="w"?"Find the first White move.":"Find the first Black move.";
+    highlightPreviousMove();updateBoardChrome();
   }
 
   function renderExplorer(id){
     const v=findVariation(id||progress.last||"giuoco-piano-main");
     const parent=findVariation(v.parent);
-    $app.innerHTML=`${pageHead("Opening explorer","Interactive Italian Game tree","Navigate a local branch without an engine or live API.")}<div class="learning-layout"><section class="board-panel"><div id="board" class="board-wrap"></div><div class="board-controls"><button id="expl-first">|‹</button><button id="expl-prev">‹</button><button id="expl-next">›</button><button id="expl-last">›|</button></div></section><section class="lesson-panel"><div class="eyebrow">${escapeHtml(v.family)}</div><h2>${escapeHtml(v.name)}</h2><p>${escapeHtml(v.intro)}</p><div class="notation">${notation(v)}</div><h3>Branch relationship</h3><p>${v.parent?`Parent: <button class="btn small" data-study="${parent.id}">${escapeHtml(parent.name)}</button>`:"This is a family-level starting variation."}</p><h3>Available curations</h3><div>${variations.filter(x=>x.parent===v.id).map(x=>`<button class="btn small" data-study="${x.id}" style="margin:3px">${escapeHtml(x.name)}</button>`).join("")||"<span style=\"color:var(--muted)\">No separate subvariation.</span>"}</div></section></div>`;
+    $app.innerHTML=`${pageHead("Opening explorer","Interactive Italian Game tree","Navigate a local branch without an engine or live API.")}<div class="learning-layout"><section class="board-panel">${boardHeader(v.name,"EXPLORER BOARD")}<div id="board" class="board-wrap"></div><div class="board-controls"><button id="expl-first" aria-label="First move">|‹</button><button id="expl-prev" aria-label="Previous move">‹</button><button id="expl-next" aria-label="Next move">›</button><button id="expl-last" aria-label="Last move">›|</button></div><div class="board-caption"><span id="board-position">Starting position</span><span id="board-turn">White to move</span></div></section><section class="lesson-panel"><div class="eyebrow">${escapeHtml(v.family)}</div><h2>${escapeHtml(v.name)}</h2><p>${escapeHtml(v.intro)}</p><div class="notation">${notation(v)}</div><h3>Branch relationship</h3><p>${v.parent?`Parent: <button class="btn small" data-study="${parent.id}">${escapeHtml(parent.name)}</button>`:"This is a family-level starting variation."}</p><h3>Available curations</h3><div>${variations.filter(x=>x.parent===v.id).map(x=>`<button class="btn small" data-study="${x.id}" style="margin:3px">${escapeHtml(x.name)}</button>`).join("")||"<span style=\"color:var(--muted)\">No separate subvariation.</span>"}</div></section></div>`;
     initBoard(v);
     document.getElementById("expl-first").onclick=()=>setMove(v,0);
     document.getElementById("expl-prev").onclick=()=>setMove(v,Math.max(0,moveIndex-1));
@@ -198,7 +274,7 @@ import { Chess } from "./vendor/chess.js";
   }
 
   function renderPgn(){
-    $app.innerHTML=`${pageHead("PGN tools","Import and export moves","Curated lessons remain separate from imported PGNs.")}<div class="learning-layout"><section class="board-panel"><div id="board" class="board-wrap"></div><div class="board-controls"><button id="pgn-first">|‹</button><button id="pgn-prev">‹</button><button id="pgn-next">›</button><button id="pgn-last">›|</button></div></section><section class="lesson-panel"><h2>PGN workspace</h2><textarea id="pgn-input" rows="8" style="width:100%;border:1px solid var(--line);border-radius:8px;padding:10px" placeholder="Paste a PGN containing Italian Game moves"></textarea><div class="hero-actions"><button class="btn primary" id="pgn-import">Import PGN</button><button class="btn" id="pgn-copy">Copy PGN</button><button class="btn" id="pgn-download">Download PGN</button></div><div class="notation" id="pgn-notation"></div><p id="pgn-status">Imported PGN content is not added to the verified library.</p></section></div>`;
+    $app.innerHTML=`${pageHead("PGN tools","Import and export moves","Curated lessons remain separate from imported PGNs.")}<div class="learning-layout"><section class="board-panel">${boardHeader("Imported game","PGN VIEWER")}<div id="board" class="board-wrap"></div><div class="board-controls"><button id="pgn-first" aria-label="First move">|‹</button><button id="pgn-prev" aria-label="Previous move">‹</button><button id="pgn-next" aria-label="Next move">›</button><button id="pgn-last" aria-label="Last move">›|</button></div><div class="board-caption"><span id="board-position">Starting position</span><span id="board-turn">White to move</span></div></section><section class="lesson-panel"><h2>PGN workspace</h2><textarea id="pgn-input" rows="8" style="width:100%;border:1px solid var(--line);border-radius:8px;padding:10px" placeholder="Paste a PGN containing Italian Game moves"></textarea><div class="hero-actions"><button class="btn primary" id="pgn-import">Import PGN</button><button class="btn" id="pgn-copy">Copy PGN</button><button class="btn" id="pgn-download">Download PGN</button></div><div class="notation" id="pgn-notation"></div><p id="pgn-status">Imported PGN content is not added to the verified library.</p></section></div>`;
     let importedMoves=[],pgnIndex=0,importedPgn="";
     chess=new Chess();board=Chessboard("board",{draggable:false,position:"start",pieceTheme:p=>"assets/pieces/"+p+".svg",showNotation:settings.coords});
     practiceMode="demo";
@@ -250,9 +326,9 @@ import { Chess } from "./vendor/chess.js";
   }
   function renderFavourites(){const fav=(progress.favorites||[]).map(findVariation).filter(Boolean);$app.innerHTML=`${pageHead("Favourites","Saved variations","Quick access to the lines you want to revisit.")}<div class="cards">${fav.map(v=>variationCard(v)).join("")||`<div class="card">No favourites yet.</div>`}</div>`}
   function renderSettings(){
-    $app.innerHTML=`${pageHead("Settings","Board settings","Personalise the board and save your preferences.")}<div class="card"><h2>Board theme</h2><div class="theme-grid">${Object.entries(themes).map(([id,t])=>`<button class="theme-option ${settings.theme===id?"active":""}" data-theme="${id}"><div class="theme-preview" style="--theme-a:${t.a};--theme-b:${t.b}">${"<i></i>".repeat(16)}</div>${t.name}</button>`).join("")}</div><div class="setting-row"><label for="board-size">Board size</label><input id="board-size" type="range" min="320" max="560" value="${settings.size}"></div><div class="setting-row"><label>Show coordinates</label><input id="coords" type="checkbox" ${settings.coords?"checked":""}></div><div class="setting-row"><label>Flip board</label><input id="flip" type="checkbox" ${settings.flip?"checked":""}></div><div class="setting-row"><label>Previous move highlight</label><input id="prev-highlight" type="checkbox" ${settings.prev?"checked":""}></div><div class="setting-row"><label>Legal destination highlight</label><input id="dests" type="checkbox" ${settings.dests?"checked":""}></div><div class="setting-row"><label>Piece animation</label><input id="animate" type="checkbox" ${settings.animate?"checked":""}></div><div class="setting-row"><label>Sound</label><input id="sound" type="checkbox" ${settings.sound?"checked":""}></div></div>`;
+    $app.innerHTML=`${pageHead("Settings","Board settings","Personalise the board and save your preferences.")}<div class="card"><h2>Board theme</h2><div class="theme-grid">${Object.entries(themes).map(([id,t])=>`<button class="theme-option ${settings.theme===id?"active":""}" data-theme="${id}"><div class="theme-preview" style="--theme-a:${t.a};--theme-b:${t.b}">${"<i></i>".repeat(16)}</div>${t.name}</button>`).join("")}</div><div class="setting-row"><label for="board-size">Board size</label><input id="board-size" type="range" min="320" max="560" value="${settings.size}"></div><div class="setting-row"><label>Show coordinates</label><input id="coords" type="checkbox" ${settings.coords?"checked":""}></div><div class="setting-row"><label>Flip board</label><input id="flip" type="checkbox" ${settings.flip?"checked":""}></div><div class="setting-row"><label>Previous move highlight</label><input id="prev-highlight" type="checkbox" ${settings.prev?"checked":""}></div><div class="setting-row"><label>Show legal moves</label><input id="dests" type="checkbox" ${settings.dests?"checked":""}></div><div class="setting-row"><label>Piece animation</label><input id="animate" type="checkbox" ${settings.animate?"checked":""}></div><div class="setting-row"><label>Sound</label><input id="sound" type="checkbox" ${settings.sound?"checked":""}></div></div>`;
     document.querySelectorAll("[data-theme]").forEach(b=>b.onclick=()=>{settings.theme=b.dataset.theme;save("iga-settings",settings);renderSettings();toast("Theme saved");});
-    [["board-size","size"],["coords","coords"],["flip","flip"],["prev-highlight","prev"],["dests","dests"],["animate","animate"],["sound","sound"]].forEach(([id,key])=>{const el=document.getElementById(id);el.onchange=()=>{settings[key]=el.type==="checkbox"?el.checked:(+el.value||el.value);save("iga-settings",settings);if(board){resizeBoard();if(key==="flip")board.orientation(settings.flip?"black":"white");}}});
+    [["board-size","size"],["coords","coords"],["flip","flip"],["prev-highlight","prev"],["dests","dests"],["animate","animate"],["sound","sound"]].forEach(([id,key])=>{const el=document.getElementById(id);el.onchange=()=>{settings[key]=el.type==="checkbox"?el.checked:(+el.value||el.value);save("iga-settings",settings);if(!settings.dests)clearLegalMoves();if(board){resizeBoard();if(key==="flip")board.orientation(settings.flip?"black":"white");}}});
   }
   function renderGlossary(){
     const terms=[["Development","Improving a piece from its starting square to a useful post."],["Tempo","A move that also serves an immediate objective."],["Centre control","Influence over the central d4, e4, d5 and e5 squares."],["Gambit","A deliberate material or pawn sacrifice to gain activity."],["Pin","A piece that cannot move safely because a more valuable piece stands behind it."],["Fork","One move that attacks two or more targets at once."],["Discovered attack","Moving one piece to reveal the line of another."],["Open file","A file with no pawns blocking its use."],["King safety","Keeping the king protected from immediate tactical threats."],["Outpost","A protected square from which a piece cannot easily be attacked by pawns."],["Piece activity","The number of useful tasks and squares a piece can influence."],["Initiative","The ability to create threats that force the opponent to respond."]];
