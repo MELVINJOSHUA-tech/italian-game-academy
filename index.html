@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Italian Game Academy</title>
+  <meta name="description" content="Learn, explore and practise the Italian Game.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/vendor/chessboard.css">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <button class="brand" data-route="home" aria-label="Italian Game Academy home">
+        <span class="brand-mark">IG</span>
+        <span><strong>Italian Game</strong><small>Academy</small></span>
+      </button>
+      <nav class="main-nav" aria-label="Main navigation">
+        <button data-route="home" class="nav-item active"><span>⌂</span>Home</button>
+        <button data-route="library" class="nav-item"><span>▦</span>Explore Variations</button>
+        <button data-route="families" class="nav-item"><span>◇</span>Opening Families</button>
+        <button data-route="study" class="nav-item"><span>◫</span>Study Room</button>
+        <button data-route="explorer" class="nav-item"><span>⌁</span>Opening Explorer</button>
+        <button data-route="practice" class="nav-item"><span>◎</span>Practice</button>
+        <button data-route="challenges" class="nav-item"><span>⚑</span>Training Challenges</button>
+        <button data-route="progress" class="nav-item"><span>▥</span>Learning Progress</button>
+        <button data-route="favourites" class="nav-item"><span>☆</span>Favourites</button>
+        <button data-route="settings" class="nav-item"><span>⚙</span>Settings</button>
+        <button data-route="glossary" class="nav-item"><span>Aa</span>Glossary</button>
+        <button data-route="pgn" class="nav-item"><span>{ }</span>PGN Tools</button>
+        <button data-route="about" class="nav-item"><span>i</span>About</button>
+      </nav>
+      <div class="sidebar-progress">
+        <div class="progress-ring" id="sidebar-ring">0%</div>
+        <div><strong>Academy progress</strong><small id="sidebar-status">Start your first lesson</small></div>
+      </div>
+    </aside>
+    <div class="mobile-bar">
+      <button id="menu-toggle" aria-label="Open navigation">☰</button>
+      <button class="mobile-brand" data-route="home">Italian Game Academy</button>
+    </div>
+    <main id="app" tabindex="-1"></main>
+  </div>
+
+  <div class="toast" id="toast" role="status"></div>
+
+  <script src="js/vendor/jquery.min.js"></script>
+  <script src="js/vendor/chessboard.min.js"></script>
+  <script src="js/variations.js"></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
